@@ -1,0 +1,304 @@
+openapi: 3.0.3
+info:
+  title: Onboarding Desk API
+  version: 1.0.0
+  description: >
+    The contract your backend serves. Our suite calls these paths and reads these fields, so keep the names,
+    status codes and shapes exactly. You may add fields. Every error body is an Error. BRIEF.md has the rules.
+    The agent's endpoints (BRIEF.md, section 5) are yours to design and are not part of this contract.
+servers:
+  - url: http://localhost:{port}
+    variables:
+      port: { default: '8080' }
+components:
+  parameters:
+    Operator:
+      name: X-Operator-Email
+      in: header
+      description: Email of the person acting; must be an active CRM user for writes and scope=mine.
+      schema: { type: string, format: email }
+    CaseId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: >
+            bad_request, unknown_operator, not_found, not_completable, already_claimed, conflict, no_task,
+            crm_unavailable, write_unconfirmed
+        message: { type: string, description: A sentence a person can read. }
+    Conflict:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [changedBy, changedAt]
+          properties:
+            error: { type: string, enum: [conflict] }
+            changedBy: { type: string, description: Name of whoever changed the record, as the CRM reports it. }
+            changedAt: { type: string, format: date-time }
+    AlreadyClaimed:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [owner]
+          properties:
+            error: { type: string, enum: [already_claimed] }
+            owner: { $ref: '#/components/schemas/Owner' }
+    Owner:
+      type: object
+      required: [id, name, isQueue]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        isQueue: { type: boolean }
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+    CaseListItem:
+      type: object
+      required: [id, number, restaurantName, status, owner, ageDays, openTaskCount, version]
+      properties:
+        id: { type: string }
+        number: { type: string }
+        restaurantName: { type: string }
+        status: { type: string, description: The CRM's Case status, as it is. }
+        owner: { $ref: '#/components/schemas/Owner' }
+        ageDays: { type: integer, minimum: 0 }
+        openTaskCount: { type: integer, minimum: 0 }
+        version: { type: integer }
+    TaskRef:
+      type: object
+      required: [id, version, status]
+      properties:
+        id: { type: string }
+        version: { type: integer }
+        status: { type: string, enum: ['Not Started', 'In Progress', 'Completed', 'Canceled'] }
+    ChecklistItem:
+      type: object
+      required: [key, status, message, completable]
+      properties:
+        key:
+          type: string
+          enum: [claimed, restaurant_linked, owner_contact, tax_rate, equipment_ordered, kickoff_held, online_ordering, ready]
+        status: { type: string, enum: [OK, TODO, WARN, FAIL, UNKNOWN, N/A] }
+        message: { type: string }
+        overdueDays: { type: integer, minimum: 1, description: Only on kickoff_held when it is WARN. }
+        completable: { type: boolean }
+        task:
+          nullable: true
+          description: The Task behind steps 5 to 7, when there is one.
+          allOf: [{ $ref: '#/components/schemas/TaskRef' }]
+    CaseDetail:
+      type: object
+      required: [id, number, restaurantName, status, owner, ageDays, version, checklist, unavailable]
+      properties:
+        id: { type: string }
+        number: { type: string }
+        restaurantName: { type: string }
+        status: { type: string }
+        owner: { $ref: '#/components/schemas/Owner' }
+        ageDays: { type: integer, minimum: 0 }
+        version: { type: integer, description: The Case version; send it back to claim. }
+        checklist:
+          type: array
+          description: Exactly eight items, in the order of BRIEF.md.
+          items: { $ref: '#/components/schemas/ChecklistItem' }
+        unavailable:
+          type: array
+          description: The sources that could not be read for this response; empty when all loaded.
+          items: { type: string, enum: [account, deal, tasks] }
+    ActivityRow:
+      type: object
+      required: [id, at, operator, action, caseId, before, after, result]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        operator: { type: string, description: The operator's email. }
+        action: { type: string, description: 'claim, or complete:<key>' }
+        caseId: { type: string }
+        before: { type: object, nullable: true, description: 'What the write changes, as it was: e.g. {"owner": "Onboarding Queue"} or {"status": "Not Started"}.' }
+        after: { type: object, nullable: true, description: What it became; null when the write failed. }
+        result: { type: string, enum: [success, failed] }
+        error: { type: string, nullable: true, description: A short code when it failed, e.g. conflict, crm_unavailable, write_unconfirmed. }
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+paths:
+  /api/health:
+    get:
+      summary: Liveness. Makes no CRM call.
+      responses:
+        '200': { description: Up. }
+  /api/users:
+    get:
+      summary: The CRM's active users.
+      responses:
+        '200':
+          description: Users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users: { type: array, items: { $ref: '#/components/schemas/User' } }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/cases:
+    get:
+      summary: Every open Case (all), or the operator's open Cases (mine).
+      parameters:
+        - $ref: '#/components/parameters/Operator'
+        - name: scope
+          in: query
+          schema: { type: string, enum: [all, mine], default: all }
+      responses:
+        '200':
+          description: The Cases, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cases]
+                properties:
+                  cases: { type: array, items: { $ref: '#/components/schemas/CaseListItem' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/cases/{id}:
+    get:
+      summary: One Case and its checklist.
+      parameters:
+        - $ref: '#/components/parameters/CaseId'
+      responses:
+        '200':
+          description: The Case. A failed Account, Deal or Tasks read is still a 200, listed in unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaseDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503':
+          description: The Case itself could not be read from the CRM.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/cases/{id}/claim:
+    post:
+      summary: The operator claims the Case.
+      parameters:
+        - $ref: '#/components/parameters/CaseId'
+        - $ref: '#/components/parameters/Operator'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, description: The Case version the UI showed. }
+      responses:
+        '200':
+          description: Claimed (or already the operator's).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [case]
+                properties:
+                  case:
+                    type: object
+                    required: [id, version, owner]
+                    properties:
+                      id: { type: string }
+                      version: { type: integer }
+                      owner: { $ref: '#/components/schemas/Owner' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The Case changed since that version (conflict), or another person owns it (already_claimed).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Conflict'
+                  - $ref: '#/components/schemas/AlreadyClaimed'
+        '503': { $ref: '#/components/responses/Error' }
+  /api/cases/{id}/steps/{key}/complete:
+    post:
+      summary: The operator completes the Task behind a step (equipment_ordered, kickoff_held, online_ordering).
+      parameters:
+        - $ref: '#/components/parameters/CaseId'
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Operator'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, description: The Task version the UI showed. }
+      responses:
+        '200':
+          description: Completed (or already completed). The item as it is now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item]
+                properties:
+                  item: { $ref: '#/components/schemas/ChecklistItem' }
+        '400': { description: 'bad_request, or not_completable for a step no Task backs.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The Task changed since that version (conflict), or the step has no open or completed Task (no_task).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Conflict'
+                  - $ref: '#/components/schemas/Error'
+        '503': { description: 'crm_unavailable, or write_unconfirmed when the CRM did not confirm the write.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/activity:
+    get:
+      summary: Every write the app attempted, newest first.
+      parameters:
+        - name: caseId
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: A page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rows, total]
+                properties:
+                  rows: { type: array, items: { $ref: '#/components/schemas/ActivityRow' } }
+                  total: { type: integer }
