@@ -1,0 +1,18 @@
+#!/bin/sh
+# Minimal Maven wrapper: uses `mvn` if installed, otherwise downloads Maven once into ~/.m2/wrapper and uses that.
+# Needs Java 21 (java on the PATH or JAVA_HOME set) and curl + unzip (both ship with macOS).
+set -e
+MAVEN_VERSION=3.9.9
+if command -v mvn >/dev/null 2>&1 && [ -z "$MVNW_FORCE_DOWNLOAD" ]; then
+  exec mvn "$@"
+fi
+BASE="$HOME/.m2/wrapper/apache-maven-$MAVEN_VERSION"
+if [ ! -x "$BASE/bin/mvn" ]; then
+  echo "Downloading Maven $MAVEN_VERSION (first run only)..." >&2
+  mkdir -p "$HOME/.m2/wrapper"
+  TMP="$HOME/.m2/wrapper/maven-$MAVEN_VERSION.zip"
+  curl -fsSL -o "$TMP" "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$MAVEN_VERSION/apache-maven-$MAVEN_VERSION-bin.zip"
+  unzip -q -o "$TMP" -d "$HOME/.m2/wrapper"
+  rm -f "$TMP"
+fi
+exec "$BASE/bin/mvn" "$@"
