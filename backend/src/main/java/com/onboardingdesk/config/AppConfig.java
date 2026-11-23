@@ -43,7 +43,7 @@ public class AppConfig {
     @Bean
     public CrmClient crmClient(@Value("${CRM_BASE_URL:http://127.0.0.1:4010}") String baseUrl,
                                @Value("${CRM_TOKEN:}") String token) {
-        if (token.isBlank()) log.warn("CRM_TOKEN is not set: every CRM call will be refused");
+        if (token.isBlank()) log.warn("CRM_TOKEN is not set");
         log.info("CRM at {}", baseUrl);
         return new CrmClient(baseUrl, token, Duration.ofSeconds(10));
     }
@@ -73,7 +73,7 @@ public class AppConfig {
                                @Value("${AGENT_MODEL:claude-haiku-4-5}") String model,
                                @Value("${ANTHROPIC_BASE_URL:}") String baseUrl) {
         if (key.isBlank()) {
-            log.info("ANTHROPIC_API_KEY not set: the agent is unavailable, everything else works");
+            log.info("ANTHROPIC_API_KEY not set: the agent is unavailable");
             return LlmClient.NONE;
         }
         log.info("agent model {}", model);
