@@ -1,31 +1,67 @@
-# Onboarding Desk take-home
+# Onboarding Desk
 
-Start with [BRIEF.md](BRIEF.md). Then:
+An internal tool on top of Pipeline CRM: a Spring Boot backend that serves `openapi.yaml`, a React UI, and an agent
+that takes requests in plain language. The task is in [BRIEF.md](BRIEF.md); how it works is in [DESIGN.md](DESIGN.md);
+decisions and gaps are in [NOTES.md](NOTES.md).
 
-| File | What it is |
+| Folder | What |
 | --- | --- |
-| `BRIEF.md` | the task, the checklist rules, what to send us |
-| `openapi.yaml` | the HTTP contract your backend serves |
-| `mock-crm/` | the CRM you build against: run `node mock-crm/server.mjs`, read `mock-crm/API.md` |
-| `DESIGN.template.md` | copy to `DESIGN.md` and fill in: one or two pages on how it works |
-| `NOTES.template.md` | copy to `NOTES.md` and fill in |
+| `backend/` | Java 21, Spring Boot 3.3, Maven. No database: the activity log is in memory. |
+| `frontend/` | React 18 + TypeScript + Vite. |
+| `mock-crm/` | The CRM stand-in from the brief (unchanged). |
+
+## Start the backend (one command)
+
+Needs **Java 21**. Maven is optional: `backend/mvnw` downloads it on first run if `mvn` is not installed. Runs in the foreground, no container.
 
 ```bash
-node --version              # 22 or later
-node mock-crm/server.mjs    # http://127.0.0.1:4010
-curl -s -H 'Authorization: Bearer dev-crm-token-7f3a9c2e' 'http://127.0.0.1:4010/v1/cases?status=open'
-cd mock-crm && npm test     # the mock's own tests, if you change it
+PORT=8080 CRM_BASE_URL=http://127.0.0.1:4010 CRM_TOKEN=dev-crm-token-7f3a9c2e ./start-backend.sh
 ```
 
-To see what we see, give the mock and your backend the same clock. This instant is 21:00 on Nov 9 in Chicago and
-already Nov 10 in UTC:
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `PORT` | yes | port to listen on (default 8080) |
+| `CRM_BASE_URL` | yes | e.g. `http://127.0.0.1:4010` |
+| `CRM_TOKEN` | yes | the CRM bearer token |
+| `APP_NOW` | no | ISO instant used as "now" everywhere (the clock moves forward from it) |
+| `ANTHROPIC_API_KEY` | no | enables the agent; without it the agent says it is unavailable and everything else works |
+| `AGENT_MODEL` | no | Anthropic model id, default `claude-haiku-4-5` |
+| `ANTHROPIC_BASE_URL` | no | default `https://api.anthropic.com` |
+
+With the brief's shared clock:
 
 ```bash
 node mock-crm/server.mjs --now 2026-11-10T03:00:00Z
-TZ=UTC APP_NOW=2026-11-10T03:00:00Z PORT=8080 CRM_BASE_URL=http://127.0.0.1:4010 CRM_TOKEN=dev-crm-token-7f3a9c2e <your start command>
+TZ=UTC APP_NOW=2026-11-10T03:00:00Z PORT=8080 CRM_BASE_URL=http://127.0.0.1:4010 CRM_TOKEN=dev-crm-token-7f3a9c2e ./start-backend.sh
 ```
 
-In a test, in any stack, start the mock as a process (`node mock-crm/server.mjs --port 4011 --latency 0`) and call
-`POST /_admin/reset` between cases; `mock-crm/API.md` lists the other admin endpoints.
+## Start the UI
 
-Build your app in this repository (any layout) or a new one; send us the repository as `BRIEF.md` says.
+```bash
+cd frontend
+npm install
+npm run dev            # http://localhost:5173, forwards /api to http://localhost:8080
+# another backend:  BACKEND_URL=http://localhost:9090 npm run dev
+```
+
+Pick who you are in the top-right corner. The choice is kept in the browser.
+
+## Tests
+
+```bash
+cd backend && ./mvnw test
+```
+
+- `checklist/*Test`: every checklist rule and its edge cases, the tax-rate parser, Chicago dates. No CRM needed.
+- `service/AgainstMockCrmTest`: starts `node mock-crm/server.mjs` on a free port (latency 0, the brief's clock), calls
+  `/_admin/reset` before each test, and checks call budgets, conflicts, already-claimed, the 504 write, an outage,
+  and the activity log.
+- `agent/AgentServiceTest`: the agent loop with a scripted stand-in for the model: confirm-before-write, one-time
+  proposals, conflict on confirm, the 6-model-call / 10-CRM-call ceiling, injected text, and that no contact data,
+  tax text or token reaches the model.
+
+The tests against the mock need `node` (22+) on the PATH. Without it, they skip themselves.
+
+```bash
+cd frontend && npm run typecheck && npm run build
+```
