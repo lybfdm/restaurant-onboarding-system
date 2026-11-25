@@ -1,4 +1,4 @@
-openapi: 3.0.3
+javaopenapi: 3.0.3
 info:
   title: Onboarding Desk API
   version: 1.0.0
